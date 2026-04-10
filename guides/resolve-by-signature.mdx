@@ -1,0 +1,116 @@
+---
+title: "Scan module memory for a byte-pattern signature match"
+description: "Use symresolvexx::resolveSymbol::bySignaturePattern to scan a module's memory for a byte sequence, with wildcard support for variable bytes."
+---
+
+`symresolvexx::resolveSymbol::bySignaturePattern` scans the full memory range of a loaded module for the first occurrence of a byte-pattern sequence. Individual bytes in the pattern can be wildcards that match any value, letting you skip over addresses, vtable offsets, or other values that change between builds.
+
+## When to use signature scanning
+
+<Tabs>
+  <Tab title="Use signatures when...">
+    - The function has no name in the symbol table (stripped binary, inline function, or compiler-generated thunk)
+    - The symbol name changes between builds but the surrounding instruction bytes are stable
+    - You are targeting a function by its unique prologue bytes rather than by name
+  </Tab>
+  <Tab title="Prefer name resolution when...">
+    - The symbol exists in the module's export table or debug symbols
+    - You want faster lookup — signature scanning reads every byte in the module's memory range
+    - The function's bytes change frequently (e.g., heavily optimized or obfuscated builds)
+  </Tab>
+</Tabs>
+
+<Warning>
+  Signature scanning reads every byte between the module's load address and its end address. On large modules this can be slow. Use `byName` instead whenever a symbol name is available.
+</Warning>
+
+## How it works
+
+`bySignaturePattern` retrieves the module's start and end addresses, then scans that memory range byte by byte. At each position it compares the pattern against the live bytes in memory:
+
+- A pattern entry holding a `std::byte` value must match the byte at that position exactly.
+- A pattern entry of `std::nullopt` is a wildcard and matches any byte.
+
+The function returns a `void*` to the first position where the entire pattern matches, or `nullptr` if no match is found.
+
+## Building a pattern with a string helper
+
+The README provides a helper that converts a C string into the `std::vector<std::optional<std::byte>>` type that `bySignaturePattern` expects. The character `*` (0x2A) in the string becomes a wildcard (`std::nullopt`); every other character is treated as a literal byte value.
+
+```cpp
+namespace {
+constexpr auto strPatternToSpan(std::string_view pattern)
+    -> std::vector<std::optional<std::byte>>
+{
+    auto result = std::vector<std::optional<std::byte>>{};
+    result.reserve(pattern.size());
+    for (const auto& byteChar : pattern) {
+        result.emplace_back(
+            byteChar == '*'
+                ? std::optional<std::byte>{std::nullopt}
+                : static_cast<std::byte>(byteChar)
+        );
+    }
+    return result;
+}
+} // namespace
+```
+
+Using the helper with a real signature:
+
+```cpp
+// '*' positions are wildcards; \xNN positions are exact bytes
+constexpr const auto* PhysOnCleanupDeleteList{
+    "\xB9****\xE8****\x8B\x0D****\x85\xC9\x74\x08\x8B\x01\xFF\xA0\xC4"
+};
+
+const auto* addr = symresolvexx::resolveSymbol::bySignaturePattern(
+    strPatternToSpan(PhysOnCleanupDeleteList),
+    "server"
+);
+```
+
+## Building a pattern directly
+
+If you prefer not to use a string helper, construct the vector inline using `std::optional<std::byte>` directly. This makes each position's intent explicit.
+
+```cpp
+#include <cstddef>
+#include <optional>
+#include <vector>
+
+const auto pattern = std::vector<std::optional<std::byte>>{
+    std::byte{0xB9},    // exact: MOV ECX, imm32 opcode
+    std::nullopt,       // wildcard: imm32 byte 1
+    std::nullopt,       // wildcard: imm32 byte 2
+    std::nullopt,       // wildcard: imm32 byte 3
+    std::nullopt,       // wildcard: imm32 byte 4
+    std::byte{0xE8},    // exact: CALL rel32 opcode
+    std::nullopt,       // wildcard: rel32 byte 1
+    std::nullopt,       // wildcard: rel32 byte 2
+    std::nullopt,       // wildcard: rel32 byte 3
+    std::nullopt,       // wildcard: rel32 byte 4
+};
+
+const auto* addr = symresolvexx::resolveSymbol::bySignaturePattern(
+    pattern,
+    "server"
+);
+```
+
+## Casting the result and calling the function
+
+`bySignaturePattern` returns `void*`, the same as `byName`. Cast it to a matching function pointer type before calling.
+
+```cpp
+using PhysOnCleanupDeleteList_t = void (*)();
+
+if (addr != nullptr) {
+    const auto fn = reinterpret_cast<PhysOnCleanupDeleteList_t>(addr);
+    fn();
+}
+```
+
+<Note>
+  The module must already be loaded in the current process before you call `bySignaturePattern`. The library does not load modules itself.
+</Note>

@@ -1,0 +1,138 @@
+---
+title: "How to write byte-pattern signatures in symresolvexx"
+description: "Byte-pattern signatures in symresolvexx use std::span<const std::optional<std::byte>>. Learn how to encode exact bytes and wildcard positions."
+---
+
+Byte-pattern signatures in symresolvexx are expressed as `std::span<const std::optional<std::byte>>`. Each element in the span represents one byte position in the target memory: it either holds an exact byte to match or `std::nullopt` to wildcard that position and match any byte.
+
+## The pattern type
+
+The element type is `std::optional<std::byte>`:
+
+- **`std::optional<std::byte>` with a value** — the scanner compares this value against the byte at the corresponding memory position. They must match exactly.
+- **`std::nullopt`** — the scanner skips this position and accepts any byte value. Use this for addresses, offsets, or any other value that varies between builds.
+
+`bySignaturePattern` accepts a `std::span<const std::optional<std::byte>>`, so you can pass any contiguous container (`std::vector`, `std::array`, or a raw array) directly.
+
+## Two ways to build a pattern
+
+### Using the string helper
+
+You can write a pattern as a C string where `*` (ASCII 0x2A) is the wildcard sentinel and every other character is treated as a literal byte. A small helper converts this string into the vector type symresolvexx expects:
+
+```cpp
+namespace {
+auto strPatternToSpan(std::string_view pattern)
+    -> std::vector<std::optional<std::byte>>
+{
+    auto result = std::vector<std::optional<std::byte>>{};
+    result.reserve(pattern.size());
+    for (const auto& byteChar : pattern) {
+        result.emplace_back(
+            byteChar == '*'
+                ? std::optional<std::byte>{std::nullopt}
+                : static_cast<std::byte>(byteChar)
+        );
+    }
+    return result;
+}
+} // namespace
+```
+
+Byte values that are not printable ASCII are written using `\xNN` hex escape sequences in the C string literal. For example, `\xB9` is the byte `0xB9` and `\xE8` is `0xE8`. The `*` character then marks every wildcard position:
+
+```cpp
+constexpr const auto* PhysOnCleanupDeleteList{
+    "\xB9****\xE8****\x8B\x0D****\x85\xC9\x74\x08\x8B\x01\xFF\xA0\xC4"
+};
+
+const auto pattern = strPatternToSpan(PhysOnCleanupDeleteList);
+```
+
+<Note>
+  The `*` character works as a wildcard only because the helper treats it specially. Any other character — including `?`, `.`, or a space — is interpreted as a literal byte value. If you want a genuine `*` byte (0x2A) in the pattern, you cannot use this string approach; build the vector directly instead.
+</Note>
+
+### Building directly with std::optional\<std::byte\>
+
+Constructing the vector explicitly makes each position's meaning obvious and avoids ambiguity about which characters are wildcards:
+
+```cpp
+#include <cstddef>
+#include <optional>
+#include <vector>
+
+const auto pattern = std::vector<std::optional<std::byte>>{
+    std::byte{0xB9},    // exact: MOV ECX, imm32 opcode
+    std::nullopt,       // wildcard: imm32 byte 1
+    std::nullopt,       // wildcard: imm32 byte 2
+    std::nullopt,       // wildcard: imm32 byte 3
+    std::nullopt,       // wildcard: imm32 byte 4
+    std::byte{0xE8},    // exact: CALL rel32 opcode
+    std::nullopt,       // wildcard: rel32 byte 1
+    std::nullopt,       // wildcard: rel32 byte 2
+    std::nullopt,       // wildcard: rel32 byte 3
+    std::nullopt,       // wildcard: rel32 byte 4
+    std::byte{0x8B},    // exact
+    std::byte{0x0D},    // exact
+    std::nullopt,       // wildcard
+    std::nullopt,       // wildcard
+    std::nullopt,       // wildcard
+    std::nullopt,       // wildcard
+    std::byte{0x85},    // exact
+    std::byte{0xC9},    // exact
+    std::byte{0x74},    // exact
+    std::byte{0x08},    // exact
+    std::byte{0x8B},    // exact
+    std::byte{0x01},    // exact
+    std::byte{0xFF},    // exact
+    std::byte{0xA0},    // exact
+    std::byte{0xC4},    // exact
+};
+```
+
+This is the direct equivalent of `"\xB9****\xE8****\x8B\x0D****\x85\xC9\x74\x08\x8B\x01\xFF\xA0\xC4"`.
+
+## Annotated breakdown
+
+Here is the example signature from the README decoded byte by byte:
+
+| Position | Byte | Meaning |
+|----------|------|---------|
+| 0 | `0xB9` | `MOV ECX, imm32` opcode — exact match |
+| 1–4 | wildcard × 4 | 32-bit immediate value — varies per build |
+| 5 | `0xE8` | `CALL rel32` opcode — exact match |
+| 6–9 | wildcard × 4 | 32-bit relative call offset — varies per build |
+| 10 | `0x8B` | `MOV` opcode — exact match |
+| 11 | `0x0D` | ModRM byte — exact match |
+| 12–15 | wildcard × 4 | 32-bit memory address — varies per build |
+| 16 | `0x85` | `TEST` opcode — exact match |
+| 17 | `0xC9` | `TEST ECX, ECX` — exact match |
+| 18 | `0x74` | `JZ rel8` opcode — exact match |
+| 19 | `0x08` | 8-bit jump offset — exact match |
+| 20–24 | `0x8B 0x01 0xFF 0xA0 0xC4` | remaining instruction bytes — exact match |
+
+Addresses, call offsets, and immediate values that the linker fills in are wildcarded. Opcode bytes and fixed ModRM/SIB bytes are exact.
+
+## Finding signatures with a disassembler
+
+<Tip>
+  Use IDA Pro, Ghidra, or x64dbg to find stable byte sequences around a function prologue. Focus on opcode bytes and avoid bytes that encode addresses or offsets — those change whenever the binary is recompiled or rebased. A good signature is long enough to be unique in the module but short enough that the wildcarded positions stay manageable.
+</Tip>
+
+A typical workflow:
+
+<Steps>
+  <Step title="Locate the function">
+    Open the binary in your disassembler and navigate to the function you want to target.
+  </Step>
+  <Step title="Read the prologue bytes">
+    Look at the first several instructions. Note which bytes are opcodes or fixed operands (stable) and which encode addresses or offsets (variable).
+  </Step>
+  <Step title="Encode the pattern">
+    Write exact `\xNN` values for stable bytes and `*` (or `std::nullopt`) for variable bytes.
+  </Step>
+  <Step title="Verify uniqueness">
+    Search the binary for your pattern. It should match exactly once. If it matches more than once, extend the pattern with additional stable bytes.
+  </Step>
+</Steps>

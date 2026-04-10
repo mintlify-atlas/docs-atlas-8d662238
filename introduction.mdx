@@ -1,0 +1,35 @@
+---
+title: "symresolvexx: introduction to runtime C++ symbol lookup"
+description: "symresolvexx resolves C++ symbols at runtime by name or byte-pattern signature in loaded shared libraries. Cross-platform: Unix and Windows."
+---
+
+symresolvexx is a lightweight C++20 library that lets you find function addresses inside loaded shared libraries at runtime. You pass either a symbol name or a byte-pattern signature, and the library returns a `void*` you can cast to the appropriate function pointer type and call directly. It is designed for Garry's Mod and Source Engine modding, where many functions you need to hook or call are not exported through the standard symbol table.
+
+## Why symresolvexx?
+
+Game engine modules ship without full symbol exports. If you want to call or hook an internal function — for example, `CThread::Init()` in `server.so` — you need a way to locate it at runtime. symresolvexx gives you two complementary approaches:
+
+- **Resolve by name** — the library iterates the full symbol table of the target module (including debug symbols), so you can look up any symbol by its mangled or demangled name without writing a pattern scan.
+- **Resolve by signature** — when you have no symbol name but know the function's byte sequence, you pass a span of optional bytes (wildcards included) and the library scans the module's memory range for the first match.
+
+<Note>
+  Both mangled names (e.g. `_ZN7CThread4InitEv` on Linux, `?ExecuteStringCommand@CBaseClient@@UEAA_NPEBD@Z` on Windows) and demangled names (e.g. `CThread::Init()`) are supported by `byName`. Mangled names are preferred when precision matters.
+</Note>
+
+## Key design decisions
+
+- **No pattern scan for name resolution.** When you resolve by name, the library iterates the symbol table rather than scanning raw memory. This is faster and more reliable when debug symbols are available.
+- **Two-function public API.** The entire interface is `byName` and `bySignaturePattern`. There is nothing else to learn.
+- **C++20.** The library uses `std::span`, `std::string_view`, and `std::optional<std::byte>` throughout for a clean, allocation-friendly interface.
+- **Cross-platform.** Unix (Linux/ELF via `dlopen` and `dl_iterate_phdr`) and Windows (PE via `GetModuleHandle` and DbgHelp) are both supported. CMake selects the correct backend automatically.
+
+## Get started
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Add symresolvexx to your CMake project as a subdirectory dependency.
+  </Card>
+  <Card title="Quickstart" icon="bolt" href="/quickstart">
+    Resolve your first symbol with working code examples for both approaches.
+  </Card>
+</CardGroup>

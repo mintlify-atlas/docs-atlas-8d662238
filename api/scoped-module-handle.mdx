@@ -1,0 +1,91 @@
+---
+title: "ScopedModuleHandle — internal RAII handle (symresolvexx)"
+description: "symresolvexx::utils::platform::ScopedModuleHandle is an internal RAII wrapper around a platform module handle (dlopen/GetModuleHandle)."
+---
+
+`ScopedModuleHandle` is an internal RAII class in the `symresolvexx::utils::platform` namespace. It opens a handle to an already-loaded shared library and ensures the handle is released when the object goes out of scope, preventing handle leaks across platforms.
+
+<Note>
+  This class is **not** part of the public API of symresolvexx. It is used internally by the library and may change without notice between releases. Do not include its header or instantiate it directly in your own code.
+</Note>
+
+## Platform behavior
+
+The underlying handle type and lifecycle differ by platform:
+
+- **Linux / macOS** — wraps a handle obtained via `dlopen` (with `RTLD_NOLOAD` to avoid loading an unloaded library) and calls `dlclose` on destruction.
+- **Windows** — wraps an `HMODULE` returned by `GetModuleHandle`. No close call is issued on destruction because `GetModuleHandle` does not increment the reference count.
+
+## Type alias
+
+```cpp
+namespace symresolvexx::utils::platform {
+using ModuleHandle = void*;
+}
+```
+
+`ModuleHandle` is a type alias for `void*`. On Linux/macOS this holds the pointer returned by `dlopen`; on Windows it holds the `HMODULE` cast to `void*`.
+
+## Free functions
+
+```cpp
+namespace symresolvexx::utils::platform {
+auto openLoadedModuleHandle(std::string_view moduleName) -> ModuleHandle;
+[[maybe_unused]] auto closeLoadedModuleHandle(ModuleHandle moduleHandle) -> void;
+}
+```
+
+<ResponseField name="openLoadedModuleHandle" type="ModuleHandle">
+  Opens a handle to the named module. The module must already be loaded in the process. Returns the platform handle cast to `ModuleHandle`.
+</ResponseField>
+
+<ResponseField name="closeLoadedModuleHandle" type="void">
+  Releases the platform handle. On Linux/macOS this calls `dlclose`. On Windows this is a no-op. Marked `[[maybe_unused]]` because the `ScopedModuleHandle` destructor calls it through a deleter, so direct calls are rarely needed.
+</ResponseField>
+
+## Class overview
+
+```cpp
+namespace symresolvexx::utils::platform {
+
+class ScopedModuleHandle
+{
+public:
+    explicit ScopedModuleHandle(std::string_view moduleName);
+
+    // Move-constructible and move-assignable
+    ScopedModuleHandle(ScopedModuleHandle&&) noexcept            = default;
+    ScopedModuleHandle& operator=(ScopedModuleHandle&&) noexcept = default;
+    ~ScopedModuleHandle()                                        = default;
+
+    // Not default-constructible, not copyable
+    ScopedModuleHandle()                                         = delete;
+    ScopedModuleHandle(const ScopedModuleHandle&)                = delete;
+    ScopedModuleHandle& operator=(const ScopedModuleHandle&)     = delete;
+
+    [[nodiscard]] ModuleHandle get() const;
+
+private:
+    std::unique_ptr<
+        std::remove_pointer_t<ModuleHandle>,
+        decltype(&closeLoadedModuleHandle)> moduleHandle_;
+};
+
+} // namespace symresolvexx::utils::platform
+```
+
+## Constructor
+
+<ParamField path="moduleName" type="std::string_view" required>
+  The base name of the module to open, without the file extension (e.g. `"server"` for `server.so` or `server.dll`). The module must already be loaded in the process. The constructor calls `openLoadedModuleHandle` internally.
+</ParamField>
+
+## Member functions
+
+<ResponseField name="get" type="ModuleHandle">
+  Returns the raw platform handle (`void*`). The returned handle remains owned by the `ScopedModuleHandle` object; do not call `closeLoadedModuleHandle` on it manually.
+</ResponseField>
+
+## Copy and move semantics
+
+`ScopedModuleHandle` is move-constructible and move-assignable (defaulted), which allows it to be stored in containers or transferred between scopes. It is not default-constructible and not copyable, enforcing single ownership of the underlying handle.

@@ -1,0 +1,104 @@
+---
+title: "Resolve C++ symbols by name with symresolvexx::byName"
+description: "Use symresolvexx::resolveSymbol::byName to look up C++ function addresses by mangled or demangled name in a loaded shared library."
+---
+
+`symresolvexx::resolveSymbol::byName` lets you look up the address of a C++ symbol in a loaded shared library at runtime, using either the mangled (compiler-encoded) name or the human-readable demangled name. You get back a `void*` that you can cast to the appropriate function pointer type and call directly.
+
+## How name resolution works
+
+When you call `byName`, the library follows a two-stage lookup:
+
+<Steps>
+  <Step title="Check exported symbols">
+    The library first calls `dlsym` (Unix) or `GetProcAddress` (Windows) to look up the symbol by name in the module's export table. This is fast and works for any symbol the module deliberately exports.
+  </Step>
+  <Step title="Walk the full symbol table">
+    If the exported lookup fails, the library iterates the module's complete symbol table — including non-exported and debug symbols. On Unix it walks `DT_SYMTAB`/`DT_STRTAB` entries via `link_map`; on Windows it uses DbgHelp (`SymEnumSymbols`).
+
+    Both mangled and demangled versions of every symbol are stored, so you can search by either form.
+  </Step>
+</Steps>
+
+This two-stage approach means `byName` finds symbols that are not exported at all, as long as they appear in the symbol table.
+
+## Mangled vs demangled names
+
+C++ compilers encode type information into symbol names — a process called name mangling. symresolvexx accepts both the raw mangled form and the human-readable demangled form.
+
+**When to prefer mangled names:** The mangled name is unambiguous. Even if a class has multiple overloads of the same function, each overload has a distinct mangled name.
+
+**When to prefer demangled names:** Demangled names are easier to read and write, but they can collide when a function is overloaded. If two overloads share the same demangled name, `byName` returns the first match it finds, which may not be the one you want. Use the mangled name to be precise in that case.
+
+<Tabs>
+  <Tab title="Linux (GCC mangled)">
+    ```cpp
+    // Mangled name for CThread::Init()
+    const auto* addr = symresolvexx::resolveSymbol::byName(
+        "_ZN7CThread4InitEv",
+        "server"
+    );
+    ```
+  </Tab>
+  <Tab title="Windows (MSVC decorated)">
+    ```cpp
+    // Decorated name for CBaseClient::ExecuteStringCommand(char const*)
+    const auto* addr = symresolvexx::resolveSymbol::byName(
+        "?ExecuteStringCommand@CBaseClient@@UEAA_NPEBD@Z",
+        "server"
+    );
+    ```
+  </Tab>
+  <Tab title="Demangled (both platforms)">
+    ```cpp
+    // Demangled names work on both Unix and Windows
+    const auto* addrA = symresolvexx::resolveSymbol::byName(
+        "CThread::Init()",
+        "server"
+    );
+
+    const auto* addrB = symresolvexx::resolveSymbol::byName(
+        "CBaseClient::ExecuteStringCommand(char const*)",
+        "server"
+    );
+    ```
+  </Tab>
+</Tabs>
+
+## The module name parameter
+
+Pass the base filename of the shared library **without its file extension**. symresolvexx appends `.so` on Unix and `.dll` on Windows automatically.
+
+```cpp
+// Resolves against server.so (Unix) or server.dll (Windows)
+symresolvexx::resolveSymbol::byName("CThread::Init()", "server");
+```
+
+<Note>
+  The module must already be loaded in the current process. symresolvexx does not load modules itself — it only searches modules that are already present in memory.
+</Note>
+
+## Casting the result and calling the function
+
+`byName` returns `void*`. You need to cast it to a matching function pointer type before calling it.
+
+```cpp
+#include <symresolvexx/symresolvexx.h>
+
+// Define a function pointer type matching the target signature
+using CThread_Init_t = bool (*)();
+
+const auto* rawAddr = symresolvexx::resolveSymbol::byName(
+    "CThread::Init()",
+    "server"
+);
+
+if (rawAddr != nullptr) {
+    const auto fn = reinterpret_cast<CThread_Init_t>(rawAddr);
+    const bool result = fn();
+}
+```
+
+<Warning>
+  Always check that the returned pointer is not `nullptr` before casting or calling. `byName` returns `nullptr` when the symbol is not found in either the export table or the full symbol table.
+</Warning>

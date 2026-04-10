@@ -1,0 +1,60 @@
+---
+title: "Install symresolvexx as a CMake subdirectory library"
+description: "Add symresolvexx as a CMake subdirectory dependency. Requires CMake 3.18+, a C++20 compiler, and a Unix or Windows target platform."
+---
+
+symresolvexx builds as a static library and integrates into your CMake project using the standard `add_subdirectory` pattern. You do not need to install it system-wide — clone or submodule the repository directly into your project tree.
+
+## Prerequisites
+
+Before you add symresolvexx, make sure your environment meets the following requirements:
+
+- **CMake 3.18 or later** — the library's `CMakeLists.txt` sets `cmake_minimum_required(VERSION 3.18)`.
+- **A C++20-capable compiler** — GCC 10+, Clang 10+, or MSVC 19.29+ (Visual Studio 2019 16.10+).
+- **Unix or Windows target platform** — Linux (ELF) and Windows (PE) backends are included. Other platforms are not currently supported.
+
+## Add the library to your project
+
+<Steps>
+  <Step title="Clone or submodule the repository">
+    Place the symresolvexx source tree inside your project, for example at `external/symresolvexx`:
+
+    ```bash
+    git submodule add https://github.com/bewflast/symresolvexx external/symresolvexx
+    ```
+
+    You can also copy the source tree manually if you are not using Git submodules.
+  </Step>
+  <Step title="Add the subdirectory in CMake">
+    In your project's `CMakeLists.txt`, call `add_subdirectory` before any target that depends on symresolvexx:
+
+    ```cmake
+    add_subdirectory(external/symresolvexx)
+    target_link_libraries(example PRIVATE symresolvexx)
+    ```
+
+    The `add_subdirectory` call builds symresolvexx as a static library and makes the `symresolvexx` target available to link against.
+  </Step>
+  <Step title="Include the public header">
+    After linking, include the public header in your source files:
+
+    ```cpp
+    #include <symresolvexx/symresolvexx.h>
+    ```
+
+    The library exposes `target_include_directories` publicly, so CMake propagates the include path to all targets that link against `symresolvexx`. You do not need to add the include directory manually.
+  </Step>
+</Steps>
+
+<Note>
+  symresolvexx builds as a **static library** (`add_library(symresolvexx STATIC)`). The public header is `include/symresolvexx/symresolvexx.h` inside the repository root.
+</Note>
+
+## What CMake sets up
+
+When you call `add_subdirectory`, CMake configures the following automatically:
+
+- Sets `CMAKE_CXX_STANDARD 20` for the library target.
+- Exports `include/` as a public include directory so downstream targets get the correct header path.
+- Enables `CMAKE_EXPORT_COMPILE_COMMANDS` for tooling support (e.g. clangd).
+- Selects the correct platform backend (Unix or Windows) based on the target system.

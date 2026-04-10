@@ -1,0 +1,95 @@
+---
+title: "LoadedModule — internal module info (symresolvexx)"
+description: "symresolvexx::utils::platform::LoadedModule is an internal non-copyable class that holds a loaded module's name, path, and memory address range."
+---
+
+`LoadedModule` is an internal class in the `symresolvexx::utils::platform` namespace. It queries the operating system for metadata about a named shared library that is already loaded in the process and exposes that metadata through a small set of accessors.
+
+<Note>
+  This class is **not** part of the public API of symresolvexx. It is used internally by the library and may change without notice between releases. Do not include its header or instantiate it directly in your own code.
+</Note>
+
+## Class overview
+
+```cpp
+namespace symresolvexx::utils::platform {
+
+class LoadedModule final
+{
+public:
+    explicit LoadedModule(std::string_view moduleName);
+
+    // Non-copyable and non-movable
+    LoadedModule(const LoadedModule&)             = delete;
+    LoadedModule& operator=(const LoadedModule&)  = delete;
+    LoadedModule(const LoadedModule&&)            = delete;
+    LoadedModule& operator=(const LoadedModule&&) = delete;
+    ~LoadedModule()                               = default;
+
+    [[nodiscard]] std::string           getName()         const noexcept;
+    [[nodiscard]] std::filesystem::path getPath()         const noexcept;
+    [[nodiscard]] std::uintptr_t        getBeginAddress() const noexcept;
+    [[nodiscard]] std::uintptr_t        getEndAddress()   const noexcept;
+
+    struct ModuleInfo
+    {
+        std::string           moduleName;
+        std::filesystem::path modulePath;
+        std::uintptr_t        moduleBeginAddress;
+        std::uintptr_t        moduleEndAddress;
+    };
+
+private:
+    const ModuleInfo moduleInfo_;
+};
+
+} // namespace symresolvexx::utils::platform
+```
+
+## Constructor
+
+<ParamField path="moduleName" type="std::string_view" required>
+  The base name of the module to look up, without the file extension (e.g. `"server"` for `server.so`). The module must already be loaded in the process. Throws `std::runtime_error` if the module cannot be found.
+</ParamField>
+
+## Accessors
+
+<ResponseField name="getName" type="std::string">
+  Returns the module name as it was passed to the constructor. Marked `noexcept`.
+</ResponseField>
+
+<ResponseField name="getPath" type="std::filesystem::path">
+  Returns the full path to the module file on disk (e.g. `/usr/lib/server.so`). Marked `noexcept`.
+</ResponseField>
+
+<ResponseField name="getBeginAddress" type="std::uintptr_t">
+  Returns the start address of the module's mapped memory region in the process address space. Marked `noexcept`.
+</ResponseField>
+
+<ResponseField name="getEndAddress" type="std::uintptr_t">
+  Returns the end address of the module's mapped memory region in the process address space. Marked `noexcept`.
+</ResponseField>
+
+## Copy and move semantics
+
+`LoadedModule` is neither copyable nor movable. All four special members (copy constructor, copy assignment, move constructor, move assignment) are explicitly deleted. This ensures that a `LoadedModule` instance uniquely owns the queried metadata and cannot be accidentally duplicated.
+
+## Nested `ModuleInfo` struct
+
+The private member `moduleInfo_` is of type `LoadedModule::ModuleInfo`, a simple aggregate that stores all four pieces of metadata populated during construction:
+
+<ResponseField name="moduleName" type="std::string">
+  The module name passed to the constructor.
+</ResponseField>
+
+<ResponseField name="modulePath" type="std::filesystem::path">
+  The full path to the module file on disk.
+</ResponseField>
+
+<ResponseField name="moduleBeginAddress" type="std::uintptr_t">
+  Start address of the module in process memory.
+</ResponseField>
+
+<ResponseField name="moduleEndAddress" type="std::uintptr_t">
+  End address of the module in process memory.
+</ResponseField>

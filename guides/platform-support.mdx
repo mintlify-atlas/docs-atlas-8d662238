@@ -1,0 +1,73 @@
+---
+title: "Unix and Windows platform backends in symresolvexx"
+description: "symresolvexx supports Unix (Linux/ELF) and Windows (PE) through separate CMake-selected backends using dlopen/DbgHelp respectively."
+---
+
+symresolvexx ships two platform backends that are selected automatically at CMake configure time. The Unix backend targets Linux ELF binaries and uses POSIX dynamic linker APIs. The Windows backend targets PE binaries and uses the Win32 DbgHelp library. Both backends expose the same `byName` and `bySignaturePattern` API, so your calling code does not need to change between platforms.
+
+## Backend comparison
+
+<Tabs>
+  <Tab title="Unix (Linux / ELF)">
+    | Capability | Implementation |
+    |------------|---------------|
+    | Open module | `dlopen(path, RTLD_NOW \| RTLD_NOLOAD)` — only succeeds if the module is already loaded |
+    | Exported symbols | `dlsym` |
+    | Module address range | `dl_iterate_phdr` — iterates ELF `PT_LOAD` segments to find the start and end addresses |
+    | Full symbol table | `link_map` walk via `DT_SYMTAB` / `DT_STRTAB` dynamic entries |
+    | Name demangling | `abi::__cxa_demangle` (libstdc++ / libc++) |
+    | File extension | `.so` appended automatically to the module name you pass |
+  </Tab>
+  <Tab title="Windows (PE)">
+    | Capability | Implementation |
+    |------------|---------------|
+    | Open module | `GetModuleHandleA` — only succeeds if the module is already loaded |
+    | Exported symbols | `GetProcAddress` |
+    | Module address range | `GetModuleInformation` (`MODULEINFO` struct) |
+    | Full symbol table | DbgHelp: `SymInitialize`, `SymLoadModuleEx`, `SymEnumSymbols` |
+    | Name undecorating | `UnDecorateSymbolName` |
+    | File extension | `.dll` appended automatically to the module name you pass |
+  </Tab>
+</Tabs>
+
+## CMake backend selection
+
+The build system selects the backend with a simple `if(WIN32)` check in `CMakeLists.txt`. You do not need to set any option manually — CMake picks the correct platform source files for your target.
+
+```cmake
+if(WIN32)
+    # Links platform-defines/src/windows/platform-defines.cc
+    # Links DbgHelp
+else()
+    # Links platform-defines/src/unix/platform-defines.cc
+    # Links dl
+endif()
+```
+
+## Important constraints
+
+<Warning>
+  symresolvexx does not load modules. Both backends open modules only if they are already present in the current process's address space. Passing the name of a module that has not been loaded returns a null handle, and all subsequent lookups for that module fail with `nullptr`.
+</Warning>
+
+<Note>
+  **Windows: debug symbols required for non-exported resolution.** On Windows, `byName` can only find non-exported symbols when a matching `.pdb` file is available and DbgHelp can locate it (either alongside the `.dll` or via `_NT_SYMBOL_PATH`). Without debug symbols, only symbols in the PE export table are visible.
+</Note>
+
+## Module name format
+
+Pass the base filename without extension. symresolvexx appends the platform-appropriate extension automatically:
+
+```cpp
+// Resolves "server.so" on Unix, "server.dll" on Windows
+symresolvexx::resolveSymbol::byName("CThread::Init()", "server");
+```
+
+This means the same source code works on both platforms without `#ifdef` guards around the module name string.
+
+## Demangling and undecorating
+
+Each backend translates mangled symbol names into their human-readable form as it walks the symbol table, and stores both the mangled and the demangled version. This is what allows `byName` to accept either form:
+
+- **Unix:** `abi::__cxa_demangle` converts Itanium ABI mangled names (e.g., `_ZN7CThread4InitEv`) to demangled form (e.g., `CThread::Init()`).
+- **Windows:** `UnDecorateSymbolName` converts MSVC-decorated names (e.g., `?ExecuteStringCommand@CBaseClient@@UEAA_NPEBD@Z`) to undecorated form (e.g., `CBaseClient::ExecuteStringCommand(char const*)`).

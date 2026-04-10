@@ -1,0 +1,114 @@
+---
+title: "resolveSymbol::bySignaturePattern — scan module memory"
+description: "symresolvexx::resolveSymbol::bySignaturePattern scans a loaded module's memory for a byte-pattern signature. Supports wildcards via std::nullopt."
+---
+
+`resolveSymbol::bySignaturePattern` locates a function or data address by scanning a loaded module's memory for a sequence of bytes. Each position in the pattern is either an exact byte to match or `std::nullopt`, which acts as a wildcard that matches any byte. This approach works even for unexported or inlined symbols that have no name in the symbol table.
+
+## Signature
+
+```cpp
+namespace symresolvexx::resolveSymbol {
+auto bySignaturePattern(
+    std::span<const std::optional<std::byte>> symbolSignaturePattern,
+    std::string_view moduleName) -> void*;
+}
+```
+
+## Parameters
+
+<ParamField path="symbolSignaturePattern" type="std::span<const std::optional<std::byte>>" required>
+  The byte pattern to search for. Each element is one of:
+  - A `std::byte` value (exact match required at that position)
+  - `std::nullopt` (wildcard — any byte matches)
+
+  The span must remain valid for the duration of the call.
+</ParamField>
+
+<ParamField path="moduleName" type="std::string_view" required>
+  The base name of the target shared library, without the file extension (e.g. `"server"` for `server.so` or `server.dll`). The module must already be loaded into the process.
+</ParamField>
+
+## Return value
+
+A `void*` pointer to the start of the first match found in the module's memory range, or `nullptr` if no match is found. Internally, the function returns a `std::uintptr_t` that is cast to `void*`; a value of zero becomes `nullptr`.
+
+## Behavior
+
+The function retrieves the begin and end addresses of the named module in the process address space, then performs a linear scan over that entire range. It compares each position in the pattern against the corresponding byte in memory, skipping positions where the pattern element is `std::nullopt`. The scan stops at the first complete match and returns a pointer to that location.
+
+<Warning>
+  This is a linear scan over the entire module. For large modules (tens of megabytes), this can take several milliseconds. Use `resolveSymbol::byName` when the symbol has a known name; reserve signature scanning for symbols that are not exported or do not appear in the symbol table.
+</Warning>
+
+## Examples
+
+### Using a string-based helper
+
+A common approach converts a raw C string into the required span type, treating `'*'` as a wildcard byte. The following helper (taken from the project README) does this conversion:
+
+```cpp
+#include <symresolvexx/symresolvexx.h>
+#include <optional>
+#include <vector>
+#include <string_view>
+#include <cstddef>
+
+namespace {
+constexpr auto strPatternToSpan(std::string_view pattern)
+    -> std::vector<std::optional<std::byte>>
+{
+    auto result = std::vector<std::optional<std::byte>>{};
+    result.reserve(pattern.size());
+    for (const auto& byteChar : pattern) {
+        result.emplace_back(
+            byteChar == '*'
+                ? std::optional<std::byte>{std::nullopt}
+                : static_cast<std::byte>(byteChar));
+    }
+    return result;
+}
+} // namespace
+
+// '*' in the string = wildcard; \xNN = exact byte value
+constexpr const auto* PhysOnCleanupDeleteList{
+    "\xB9****\xE8****\x8B\x0D****\x85\xC9\x74\x08\x8B\x01\xFF\xA0\xC4"
+};
+
+void* addr = symresolvexx::resolveSymbol::bySignaturePattern(
+    strPatternToSpan(PhysOnCleanupDeleteList),
+    "server");
+```
+
+### Building the pattern directly
+
+You can also construct the pattern vector explicitly using `std::optional<std::byte>`:
+
+```cpp
+#include <symresolvexx/symresolvexx.h>
+#include <optional>
+#include <vector>
+#include <cstddef>
+
+std::vector<std::optional<std::byte>> pattern = {
+    std::byte{0xB9},    // exact: MOV ECX, imm32 opcode
+    std::nullopt,       // wildcard: imm32 byte 1
+    std::nullopt,       // wildcard: imm32 byte 2
+    std::nullopt,       // wildcard: imm32 byte 3
+    std::nullopt,       // wildcard: imm32 byte 4
+    std::byte{0xE8},    // exact: CALL rel32 opcode
+    std::nullopt,       // wildcard: rel32 byte 1
+    std::nullopt,       // wildcard: rel32 byte 2
+    std::nullopt,       // wildcard: rel32 byte 3
+    std::nullopt,       // wildcard: rel32 byte 4
+};
+
+void* addr = symresolvexx::resolveSymbol::bySignaturePattern(
+    std::span{pattern},
+    "server");
+
+if (addr != nullptr) {
+    using Fn = void(*)();
+    reinterpret_cast<Fn>(addr)();
+}
+```

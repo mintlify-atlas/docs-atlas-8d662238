@@ -1,0 +1,64 @@
+---
+title: "symresolvexx API reference: two-function interface"
+description: "symresolvexx exposes two functions in the symresolvexx::resolveSymbol namespace: byName and bySignaturePattern. Both return void*."
+---
+
+The symresolvexx library provides a minimal public API for resolving symbol addresses in loaded shared libraries at runtime. All public symbols live in the `symresolvexx::resolveSymbol` namespace and are declared in a single header. You include that header and call one of two functions depending on whether you want to look up a symbol by name or by a byte-pattern signature.
+
+## Including the header
+
+```cpp
+#include <symresolvexx/symresolvexx.h>
+```
+
+## Public namespace
+
+All public functions are in the `symresolvexx::resolveSymbol` namespace:
+
+```cpp
+namespace symresolvexx::resolveSymbol {
+auto byName(std::string_view symbolName, std::string_view moduleName) -> void*;
+auto bySignaturePattern(
+    std::span<const std::optional<std::byte>> symbolSignaturePattern,
+    std::string_view moduleName) -> void*;
+}
+```
+
+## Return type
+
+Both functions return `void*`. You must cast the result to the correct function pointer or data pointer type before use. If the symbol is not found, the return value is `nullptr`.
+
+```cpp
+// Example cast to a function pointer type
+using InitFn = void(*)();
+auto* init = reinterpret_cast<InitFn>(
+    symresolvexx::resolveSymbol::byName("CThread::Init()", "server"));
+```
+
+## Functions
+
+<CardGroup cols={2}>
+  <Card
+    title="resolveSymbol::byName"
+    icon="magnifying-glass"
+    href="/api/resolve-symbol-by-name"
+  >
+    Look up a symbol address in a loaded module by its mangled or demangled C++ name.
+  </Card>
+  <Card
+    title="resolveSymbol::bySignaturePattern"
+    icon="binary"
+    href="/api/resolve-symbol-by-signature"
+  >
+    Scan a loaded module's memory for a byte-pattern signature, with wildcard support via `std::nullopt`.
+  </Card>
+</CardGroup>
+
+## Internal namespaces
+
+The library also uses two internal namespaces that are **not** part of the public API:
+
+- `symresolvexx::utils` — internal helper functions such as `getExportedSymbolAddress`, `getLoadedModuleSymbols`, `getLoadedModuleBeginAndEndAddresses`, and `findSignaturePatternInMemory`.
+- `symresolvexx::utils::platform` — platform-specific RAII types (`LoadedModule`, `ScopedModuleHandle`) and free functions (`openLoadedModuleHandle`, `closeLoadedModuleHandle`).
+
+Do not depend on anything in these namespaces; they may change without notice between releases.

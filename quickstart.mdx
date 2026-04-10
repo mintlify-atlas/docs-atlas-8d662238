@@ -1,80 +1,115 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quickstart: resolve your first symbol with symresolvexx"
+description: "Resolve a C++ symbol by name or byte-pattern with symresolvexx. Covers including the header, calling byName or bySignaturePattern, and casting void*."
 ---
 
-## Get started in three steps
+This guide walks you through the two ways to resolve a symbol at runtime with symresolvexx. Both functions return a `void*` that you cast to the right function pointer type and call directly. The entire public API lives in the `symresolvexx::resolveSymbol` namespace and contains exactly two functions.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
+  <Step title="Include the header">
+    Add the public header at the top of your source file. Make sure you have already [linked against symresolvexx](/installation) in your `CMakeLists.txt`.
 
-### Step 1: Set up your local environment
+    ```cpp
+    #include <symresolvexx/symresolvexx.h>
+    ```
+  </Step>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Resolve by name">
+    Call `byName` with the symbol name and the module name (the shared library name without its path). You can pass either the mangled (decorated) name or the demangled C++ name.
 
-### Step 2: Deploy your changes
+    ```cpp
+    // Mangled names — preferred for reliability
+    const auto* CThreadInitAddr{
+        symresolvexx::resolveSymbol::byName("_ZN7CThread4InitEv", "server")
+    };
+    const auto* CBaseClientExecuteStringCommand{
+        symresolvexx::resolveSymbol::byName(
+            "?ExecuteStringCommand@CBaseClient@@UEAA_NPEBD@Z ", "server")
+    };
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    // Demangled names — use only when you are certain of the exact signature
+    const auto* CThreadInitAddrDemangled{
+        symresolvexx::resolveSymbol::byName("CThread::Init()", "server")
+    };
+    const auto* CBaseClientExecuteStringCommandDemangled{
+        symresolvexx::resolveSymbol::byName(
+            "CBaseClient::ExecuteStringCommand(char const*)", "server")
+    };
+    ```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    The library first checks exported symbols, then iterates the full symbol table (including debug symbols) to find a match. It returns `nullptr` if no symbol is found.
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    <Note>
+      Mangled names are preferred because they are unique and unambiguous. Demangled name matching relies on the symbol table containing debug information, and overloaded function names may match more than one symbol.
+    </Note>
+  </Step>
 
-### Step 3: Go live
+  <Step title="Resolve by signature pattern">
+    When you have no symbol name but know the function's byte sequence, use `bySignaturePattern`. Pass a `std::span<const std::optional<std::byte>>` where `std::nullopt` acts as a wildcard byte.
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    The helper below converts a `char` string into the expected span, treating `'*'` as a wildcard:
 
-## Next steps
+    ```cpp
+    #include <optional>
+    #include <span>
+    #include <string_view>
+    #include <vector>
 
-Now that you have your docs running, explore these key features:
+    namespace {
+    constexpr auto strPatternToSpan(std::string_view pattern)
+        -> std::vector<std::optional<std::byte>>
+    {
+        auto result{std::vector<std::optional<std::byte>>{}};
+        result.reserve(pattern.size());
+        for (const auto& byteChar : pattern) {
+            result.emplace_back(
+                byteChar == '*'
+                    ? std::optional<std::byte>{std::nullopt}
+                    : static_cast<std::byte>(byteChar));
+        }
+        return result;
+    }
+    } // namespace
 
-<CardGroup cols={2}>
+    constexpr const auto* PhysOnCleanupDeleteList{
+        "\xB9****\xE8****\x8B\x0D****\x85\xC9\x74\x08\x8B\x01\xFF\xA0\xC4"
+    };
+    const auto* PhysOnCleanupDeleteListAddr{
+        symresolvexx::resolveSymbol::bySignaturePattern(
+            strPatternToSpan(PhysOnCleanupDeleteList), "server")
+    };
+    ```
 
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
+    The library scans the entire memory range of the named module for the first byte sequence that matches the pattern. It returns `nullptr` if no match is found.
+  </Step>
 
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
+  <Step title="Cast and call the resolved address">
+    Both functions return `void*`. Cast to the correct function pointer type before calling:
 
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
+    ```cpp
+    using CThreadInit_t = bool (*)();
 
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
+    const auto* addr{
+        symresolvexx::resolveSymbol::byName("_ZN7CThread4InitEv", "server")
+    };
 
-</CardGroup>
+    if (addr != nullptr) {
+        const auto CThreadInit{reinterpret_cast<CThreadInit_t>(addr)};
+        CThreadInit();
+    }
+    ```
 
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
+    Always check for `nullptr` before dereferencing. Resolution can fail if the module is not loaded, the symbol does not exist, or debug information is unavailable.
+  </Step>
+</Steps>
+
+## Common pitfall: module names
+
+Pass the module name **without its file extension and without a path**. On most platforms:
+
+- On Linux, `"server"` matches `server.so`.
+- On Windows, `"server"` matches `server.dll`.
+
+<Warning>
+  Passing the full filename (e.g. `"server.so"`) or a path (e.g. `"/path/to/server.so"`) will cause the lookup to fail on most platforms. Use the bare module name only.
+</Warning>

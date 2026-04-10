@@ -1,0 +1,68 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "symresolvexx",
+  "projectDescription": "A modern C++20 library for runtime symbol resolution by name or signature pattern in dynamically loaded shared libraries, with cross-platform support for Unix and Windows.",
+  "theme": "luma",
+  "primaryColor": "#5B6EE1",
+  "lightColor": "#7B8FF5",
+  "darkColor": "#3A4DC4",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/resolve-by-name",
+              "guides/resolve-by-signature",
+              "guides/pattern-format",
+              "guides/platform-support"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Public API",
+            "pages": [
+              "api/overview",
+              "api/resolve-symbol-by-name",
+              "api/resolve-symbol-by-signature"
+            ]
+          },
+          {
+            "group": "Internals",
+            "pages": [
+              "api/loaded-module",
+              "api/scoped-module-handle"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Resolve symbols at runtime by mangled or demangled name",
+    "Resolve symbols by binary signature/byte pattern scanning",
+    "Cross-platform: Unix (ELF/dlopen/dlsym) and Windows (PE/DbgHelp)",
+    "Iterates over all available symbols (debug + exported) for name-based resolution",
+    "Clean, minimal two-function public interface",
+    "Written in modern C++20 with RAII resource management",
+    "Designed for Garry's Mod / Source Engine module development"
+  ],
+  "publicApiSurface": [
+    "symresolvexx::resolveSymbol::byName(std::string_view symbolName, std::string_view moduleName) -> void*",
+    "symresolvexx::resolveSymbol::bySignaturePattern(std::span<const std::optional<std::byte>> symbolSignaturePattern, std::string_view moduleName) -> void*"
+  ]
+}

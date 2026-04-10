@@ -1,97 +1,47 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "symresolvexx: C++20 library for runtime symbol resolution"
+description: "symresolvexx is a modern C++20 library for resolving symbols at runtime by name or byte-pattern signature in dynamically loaded shared libraries."
 ---
 
-## Setting up
+symresolvexx is a lightweight C++20 library that lets you find function addresses inside loaded shared libraries at runtime — either by symbol name (mangled or demangled) or by scanning for a binary byte-pattern signature. It is designed for use in Garry's Mod and Source Engine modules, where you need to hook or call functions that are not exported through the standard symbol table.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Add symresolvexx to your CMake project in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="bolt" href="/quickstart">
+    Resolve your first symbol with a working code example
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Resolve by name" icon="tag" href="/guides/resolve-by-name">
+    Look up symbols using mangled or demangled C++ names
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Resolve by signature" icon="magnifying-glass" href="/guides/resolve-by-signature">
+    Scan module memory using byte-pattern signatures
   </Card>
-</Columns>
+  <Card title="Pattern format" icon="code" href="/guides/pattern-format">
+    Learn how to write wildcard byte-pattern strings
+  </Card>
+  <Card title="API Reference" icon="book" href="/api/overview">
+    Full reference for the two-function public API
+  </Card>
+</CardGroup>
 
-## Create beautiful pages
+## What is symresolvexx?
 
-Everything you need to create world-class documentation.
+symresolvexx offers two complementary approaches to symbol resolution:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+<Steps>
+  <Step title="Resolve by name">
+    Pass a mangled symbol name (e.g. `_ZN7CThread4InitEv`) or a demangled C++ name (e.g. `CThread::Init()`) alongside the target module name. The library first checks exported symbols, then iterates the full debug and exported symbol table to find a match.
+  </Step>
+  <Step title="Resolve by signature">
+    Pass a byte-pattern span — bytes represented as `std::byte` values with `std::nullopt` wildcards — along with the module name. The library scans the entire module's memory range for the first matching sequence.
+  </Step>
+  <Step title="Cast and call">
+    Both functions return a `void*` that you cast to the appropriate function pointer type and call directly.
+  </Step>
+</Steps>
 
-## Need inspiration?
-
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Note>
+  symresolvexx targets **Unix** (Linux/ELF via `dlopen`/`dl_iterate_phdr`) and **Windows** (PE via `GetModuleHandle`/`DbgHelp`). CMake selects the correct platform backend automatically.
+</Note>

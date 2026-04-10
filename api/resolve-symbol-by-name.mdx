@@ -1,0 +1,97 @@
+---
+title: "resolveSymbol::byName — look up a symbol by C++ name"
+description: "symresolvexx::resolveSymbol::byName finds a symbol address in a loaded module by mangled or demangled C++ name. Returns void* or nullptr."
+---
+
+`resolveSymbol::byName` searches a loaded shared library for a symbol by name and returns its address as a `void*`. You can pass either the mangled symbol name (e.g. `_ZN7CThread4InitEv`) or the demangled C++ name (e.g. `CThread::Init()`). On Windows, decorated MSVC names are also accepted.
+
+## Signature
+
+```cpp
+namespace symresolvexx::resolveSymbol {
+auto byName(std::string_view symbolName, std::string_view moduleName) -> void*;
+}
+```
+
+## Parameters
+
+<ParamField path="symbolName" type="std::string_view" required>
+  The name of the symbol to find. Accepts:
+  - Mangled names (e.g. `_ZN7CThread4InitEv` on Linux/GCC/Clang)
+  - Demangled C++ names (e.g. `CThread::Init()`)
+  - Decorated MSVC names on Windows (e.g. `?Init@CThread@@QEAAXXZ`)
+
+  Both forms are stored in the symbol table lookup, so either may be passed.
+</ParamField>
+
+<ParamField path="moduleName" type="std::string_view" required>
+  The base name of the target shared library, without the file extension. For example, pass `"server"` to target `server.so` on Linux or `server.dll` on Windows. The module must already be loaded into the process before you call this function.
+</ParamField>
+
+## Return value
+
+A `void*` pointer to the symbol's address in the process, or `nullptr` if the symbol could not be found. You must cast the result to the correct function pointer or data pointer type before use.
+
+## Behavior
+
+The function applies a two-step search strategy:
+
+<Steps>
+  <Step title="Exported symbol table lookup">
+    Calls the platform export lookup (`dlsym` on Linux/macOS, `GetProcAddress` on Windows). This is fast and covers symbols the module explicitly exports.
+  </Step>
+  <Step title="Full symbol table scan">
+    If the exported lookup fails, iterates the full symbol table of the module — ELF `DT_SYMTAB` on Linux, DbgHelp `SymEnumSymbols` on Windows. Both mangled and demangled names are indexed, so either form can match.
+  </Step>
+</Steps>
+
+If neither step finds a match, the function returns `nullptr`.
+
+## Examples
+
+<CodeGroup>
+
+```cpp Resolve by demangled name (Linux)
+#include <symresolvexx/symresolvexx.h>
+
+void* addr = symresolvexx::resolveSymbol::byName(
+    "CThread::Init()",
+    "server");
+```
+
+```cpp Resolve by mangled name (Linux)
+#include <symresolvexx/symresolvexx.h>
+
+void* addr = symresolvexx::resolveSymbol::byName(
+    "_ZN7CThread4InitEv",
+    "server");
+```
+
+```cpp Resolve by decorated name (Windows)
+#include <symresolvexx/symresolvexx.h>
+
+void* addr = symresolvexx::resolveSymbol::byName(
+    "?Init@CThread@@QEAAXXZ",
+    "server");
+```
+
+```cpp Cast and call the resolved symbol
+#include <symresolvexx/symresolvexx.h>
+
+using InitFn = void(*)();
+
+void* addr = symresolvexx::resolveSymbol::byName(
+    "CThread::Init()",
+    "server");
+
+if (addr != nullptr) {
+    auto init = reinterpret_cast<InitFn>(addr);
+    init();
+}
+```
+
+</CodeGroup>
+
+<Warning>
+  Demangled names may be ambiguous when a function is overloaded. If multiple overloads share the same demangled name, the address returned is implementation-defined. Prefer the mangled or decorated name to uniquely identify an overload.
+</Warning>
